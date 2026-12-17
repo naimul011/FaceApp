@@ -1,0 +1,84 @@
+# FaceApp
+
+Swap faces and whole heads from your Android phone, with the AI models running on **your own computer**. No cloud, no account.
+
+**[Download the APK](dist/FaceApp-1.0.0.apk)** (Android 10 or newer)
+
+| Pick pictures | Tune | Results |
+|---|---|---|
+| ![](docs/swap.jpg) | ![](docs/more.jpg) | ![](docs/running.jpg) |
+
+*The people in these screenshots are AI-generated and do not exist.*
+
+## What it does
+
+- **Head swap**: replaces the whole head, hair included, and keeps the body, clothes, light and background. Photos only.
+- **Face swap**: replaces the face and keeps the original hair. Photos and videos.
+- **One to eight photos of the new person.** Choose how they are used:
+  - *Best match* uses the photo whose angle fits best.
+  - *Combine all* shows the model up to three photos at once.
+  - *One result per photo* makes a result from each, sorted by likeness.
+  - *Identity lock* refines the new head using all of the photos.
+- **16 models** and 10 to 14 options each: which person to replace, likeness, face restoration, upscaling, masks, variations, seed and more.
+
+| Head swap | Face swap |
+|---|---|
+| FLUX.2 klein 4B + BFS 1.1 / BFS 1 (fast) | InSwapper, HyperSwap 1A/1B/1C, Ghost 1/2/3 |
+| Qwen-Image-Edit 2511 + BFS 5 / BFS 5 original (best quality) | SimSwap 256/512, HifiFace, UniFace, BlendSwap |
+
+Face models that are not on the computer yet are downloaded the first time they are used.
+
+## Set up the computer
+
+You need Linux, an NVIDIA GPU, `ffmpeg`, and two existing Python environments:
+
+1. [FaceFusion](https://github.com/facefusion/facefusion) 3.7 or newer, installed with CUDA.
+2. An environment with `torch`, `diffusers` 0.38 or newer, `transformers` and `peft` (for head swap).
+
+```bash
+cd server
+./setup.sh
+cp .env.example .env    # only if your folders differ from the defaults
+./run.sh --lan
+```
+
+The head swap models (FLUX.2 klein 4B about 16 GB, Qwen-Image-Edit 2511 about 55 GB) download from Hugging Face on first use.
+Everything runs fastest with 27 GB (FLUX) or 64 GB (Qwen) of free GPU memory. With less, parts of the model move to system memory and it gets slower.
+
+## Connect the phone
+
+1. Install the APK. Android asks you to allow installs from your browser or file manager.
+2. Open the app, tap **Scan code** and point it at the QR code in the terminal. You can also paste the link printed under it.
+
+The phone must be able to reach the computer: same Wi-Fi, or a VPN such as Tailscale (`./run.sh --lan --address <VPN address>`).
+If it can't connect, allow TCP port 8443 in the computer's firewall.
+
+## Security and privacy
+
+- Traffic is encrypted. The QR code carries the fingerprint of the server's certificate, and the app talks to that computer only.
+- Every request needs the token in the QR code, so treat the code like a password. To revoke it, delete `server/data/token`, restart, and scan again.
+- Without `--lan`, the server accepts connections from the computer itself only.
+- Uploaded pictures are deleted as soon as a swap ends. Results stay in `server/data` until you delete them in the app.
+
+## Use it responsibly
+
+Only swap people who have agreed to it. The app asks you to confirm that each time. Pictures containing nudity are refused, using FaceFusion's content check on both the inputs and the results of every model. Results carry an "AI-generated" note in their metadata.
+
+Model licences differ from this code. In particular, InsightFace models such as InSwapper are for non-commercial research use. Check each licence before using results commercially.
+
+## Development
+
+```
+server/faceapp/      API, queue and swap pipeline
+server/faceapp/catalog.py   every model and option; the app draws its controls from this
+server/workers/      GPU processes, each run in the environment its models need
+android/             Kotlin and Jetpack Compose app
+```
+
+```bash
+cd server && .venv/bin/python -m pytest        # no GPU needed
+cd android && ./gradlew testDebugUnitTest      # needs JDK 17+ and the Android SDK
+./gradlew assembleRelease                      # signed with android/keystore.properties if present
+```
+
+Set `FACEAPP_PAIR_LINK` and `FACEAPP_TEST_IMAGES` (a folder with `body.png`, `ref1.png`, `ref2.png`, `ref3.png`) to also run the app's tests against a live server.

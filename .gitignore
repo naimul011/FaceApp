@@ -1,0 +1,16 @@
+# secrets and private data
+server/data/
+server/.env
+server/loras/
+*.jks
+*.keystore
+keystore.properties
+local.properties
+# builds
+.venv/
+__pycache__/
+.pytest_cache/
+.gradle/
+.kotlin/
+build/
+.idea/
