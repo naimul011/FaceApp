@@ -2,7 +2,7 @@
 
 Swap faces and whole heads from your Android phone, with the AI models running on **your own computer**. No cloud, no account.
 
-**[Download the APK](dist/FaceApp-1.0.0.apk)** (Android 10 or newer)
+**[Download the APK](dist/FaceApp-1.1.0.apk)** (Android 10 or newer)
 
 | Pick pictures | Tune | Results |
 |---|---|---|
