@@ -100,7 +100,11 @@ private fun JobCard(job: Job, model: AppViewModel, loader: ImageLoader, open: (I
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(if (job.mode == "head") "Head swap" else "Face swap", fontWeight = FontWeight.SemiBold)
+            Text(when (job.mode) {
+                "head" -> "Head swap"
+                "i2v" -> "Image to video"
+                else -> "Face swap"
+            }, fontWeight = FontWeight.SemiBold)
             Text(listOfNotNull(job.modelLabel, job.seconds?.let { "${it.roundToInt()} s" }).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall, color = muted)
         }

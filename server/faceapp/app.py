@@ -96,15 +96,21 @@ def save_image(upload: UploadFile, path: Path):
 
 @app.post("/api/jobs", dependencies=private)
 def create_job(model: str = Form(...), params: str = Form("{}"), consent: bool = Form(False),
-               target: UploadFile = File(...), sources: list[UploadFile] = File(...)):
+               target: UploadFile = File(...), sources: list[UploadFile] = File(default=[])):
     spec = catalog.BY_ID.get(model)
     if not spec:
         raise HTTPException(400, "That model does not exist.")
     if not consent:
         raise HTTPException(400, "Confirm that you have permission to use these pictures.")
+    if spec.mode == "i2v" and sources:
+        raise HTTPException(400, "Image-to-video takes one photo and no source photos.")
+    if spec.mode != "i2v" and not sources:
+        raise HTTPException(400, "Add at least one source photo.")
     if len(sources) > min(spec.max_sources, settings.max_sources):
         raise HTTPException(400, f"{spec.label} takes at most {min(spec.max_sources, settings.max_sources)} photos.")
     is_video = (target.content_type or "").startswith("video/")
+    if spec.mode == "i2v" and is_video:
+        raise HTTPException(400, f"{spec.label} needs a photo, not a video.")
     if is_video and "video" not in spec.media:
         raise HTTPException(400, f"{spec.label} works on photos only.")
     if free_disk() < settings.min_free_disk_gb:

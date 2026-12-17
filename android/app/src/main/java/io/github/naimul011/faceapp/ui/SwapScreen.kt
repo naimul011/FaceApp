@@ -69,6 +69,7 @@ fun SwapScreen(state: UiState, model: AppViewModel, loader: ImageLoader) {
     val targetPicker = rememberLauncherForActivityResult(PickVisualMedia()) { it?.let(model::pickTarget) }
     val sourcePicker = rememberLauncherForActivityResult(PickMultipleVisualMedia(8)) { if (it.isNotEmpty()) model.addSources(it) }
     val head = state.mode == "head"
+    val i2v = state.mode == "i2v"
     val part = if (head) "head" else "face"
 
     Column(Modifier.fillMaxSize().imePadding()) {
@@ -77,13 +78,16 @@ fun SwapScreen(state: UiState, model: AppViewModel, loader: ImageLoader) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                listOf("head" to "Head swap", "face" to "Face swap").forEachIndexed { i, (mode, label) ->
-                    SegmentedButton(state.mode == mode, { model.setMode(mode) }, SegmentedButtonDefaults.itemShape(i, 2)) { Text(label) }
+                listOf("head" to "Head", "face" to "Face", "i2v" to "Animate").forEachIndexed { i, (mode, label) ->
+                    SegmentedButton(state.mode == mode, { model.setMode(mode) }, SegmentedButtonDefaults.itemShape(i, 3)) { Text(label) }
                 }
             }
             Text(
-                if (head) "Replaces the whole head, hair included, in a photo."
-                else "Replaces the face and keeps the original hair. Works on photos and videos.",
+                when {
+                    i2v -> "Generate a short video from a photo with Wan 2.1."
+                    head -> "Replaces the whole head, hair included, in a photo."
+                    else -> "Replaces the face and keeps the original hair. Works on photos and videos."
+                },
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (state.catalog == null) ConnectionPanel(state, model::connect)
@@ -91,24 +95,26 @@ fun SwapScreen(state: UiState, model: AppViewModel, loader: ImageLoader) {
             Panel {
                 Heading("Picture to change")
                 Spacer(Modifier.height(12.dp))
-                TargetPicker(state.target, head, loader, model::clearTarget) {
-                    targetPicker.launch(PickVisualMediaRequest(if (head) PickVisualMedia.ImageOnly else PickVisualMedia.ImageAndVideo))
+                TargetPicker(state.target, head || i2v, loader, model::clearTarget) {
+                    targetPicker.launch(PickVisualMediaRequest(if (head || i2v) PickVisualMedia.ImageOnly else PickVisualMedia.ImageAndVideo))
                 }
             }
 
-            Panel {
-                Heading("New $part", "One photo works. Several photos of the same person, from different angles, look more like them.")
-                Spacer(Modifier.height(12.dp))
-                Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
-                    state.sources.forEachIndexed { i, source ->
-                        Box(Modifier.size(96.dp)) {
-                            AsyncImage(source.file, "Photo ${i + 1} of the new $part", loader,
-                                Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)), contentScale = ContentScale.Crop)
-                            RemoveButton("Remove photo ${i + 1}", Modifier.align(Alignment.TopEnd)) { model.removeSource(source) }
+            if (!i2v) {
+                Panel {
+                    Heading("New $part", "One photo works. Several photos of the same person, from different angles, look more like them.")
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
+                        state.sources.forEachIndexed { i, source ->
+                            Box(Modifier.size(96.dp)) {
+                                AsyncImage(source.file, "Photo ${i + 1} of the new $part", loader,
+                                    Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)), contentScale = ContentScale.Crop)
+                                RemoveButton("Remove photo ${i + 1}", Modifier.align(Alignment.TopEnd)) { model.removeSource(source) }
+                            }
                         }
-                    }
-                    if (state.sources.size < 8) AddTile("Add photos", Modifier.size(96.dp)) {
-                        sourcePicker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+                        if (state.sources.size < 8) AddTile("Add photos", Modifier.size(96.dp)) {
+                            sourcePicker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+                        }
                     }
                 }
             }
@@ -130,13 +136,15 @@ fun SwapScreen(state: UiState, model: AppViewModel, loader: ImageLoader) {
                 Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
             ) {
                 Checkbox(state.consent, null)
-                Text("I have permission from the people in these pictures, and I won't use the result to deceive or harm anyone.",
+                Text(if (i2v) "I have permission to use this photo, and I won't use the result to deceive or harm anyone."
+                    else "I have permission from the people in these pictures, and I won't use the result to deceive or harm anyone.",
                     style = MaterialTheme.typography.bodyMedium)
             }
         }
         Surface(color = MaterialTheme.colorScheme.background) {
             PrimaryButton(
-                state.blocker ?: "Swap $part", model::submit, Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                state.blocker ?: if (i2v) "Generate video" else "Swap $part",
+                model::submit, Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                 enabled = state.blocker == null && !state.importing, busy = state.submitting || state.importing,
             )
         }
@@ -155,9 +163,9 @@ private fun ConnectionPanel(state: UiState, retry: () -> Unit) = Panel {
 }
 
 @Composable
-private fun TargetPicker(target: Picked?, head: Boolean, loader: ImageLoader, clear: () -> Unit, pick: () -> Unit) {
+private fun TargetPicker(target: Picked?, imageOnly: Boolean, loader: ImageLoader, clear: () -> Unit, pick: () -> Unit) {
     if (target == null) {
-        AddTile(if (head) "Add a photo" else "Add a photo or video", Modifier.fillMaxWidth().height(150.dp), pick)
+        AddTile(if (imageOnly) "Add a photo" else "Add a photo or video", Modifier.fillMaxWidth().height(150.dp), pick)
         return
     }
     Box(Modifier.fillMaxWidth()) {

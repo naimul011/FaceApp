@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import java.io.File
 import java.io.IOException
 
@@ -49,14 +50,18 @@ data class UiState(
             (it.media != "video" || target?.isVideo == true) && sources.size.coerceAtLeast(1) >= it.minSources
         }
 
-    /** What still has to happen before a swap can start, or null when ready. */
+    /** What still has to happen before a job can start, or null when ready. */
     val blocker
         get() = when {
             model == null -> "Connect to your computer first"
-            target == null -> "Add the picture to change"
-            sources.isEmpty() -> "Add a photo of the new ${if (mode == "head") "head" else "face"}"
+            target == null -> if (mode == "i2v") "Add a photo to animate" else "Add the picture to change"
+            mode != "i2v" && sources.isEmpty() -> "Add a photo of the new ${if (mode == "head") "head" else "face"}"
+            mode == "i2v" && target.isVideo -> "Image-to-video needs a photo"
             target.isVideo && "video" !in model!!.media -> "Head swap works on photos only"
-            sources.size > model!!.maxSources -> "${model!!.label} uses ${model!!.maxSources} photo. Remove the others"
+            mode == "i2v" && model!!.options.firstOrNull { it.id == "prompt" }
+                ?.let { value(it).contentOrNull.isNullOrBlank() } == true -> "Describe the motion"
+            mode != "i2v" && sources.size > model!!.maxSources ->
+                "${model!!.label} uses ${model!!.maxSources} photo. Remove the others"
             !consent -> "Confirm you have permission"
             else -> null
         }
@@ -200,7 +205,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         set { copy(submitting = true) }
         attempt({ set { copy(submitting = false, message = it) } }) {
             val params = JsonObject(now.options.associate { it.id to now.value(it) })
-            val job = api!!.submit(model.id, params, now.target!!.file, now.target.isVideo, now.sources.map { it.file })
+            val sources = if (model.mode == "i2v") emptyList() else now.sources.map { it.file }
+            val job = api!!.submit(model.id, params, now.target!!.file, now.target.isVideo, sources)
             set { copy(submitting = false, jobs = listOf(job) + jobs.filter { it.id != job.id }, tab = Tab.Results) }
             refresh()
         }

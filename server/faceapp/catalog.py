@@ -3,7 +3,9 @@
 The Android app renders its controls from this, so adding a model or an option
 here needs no new APK. `validate` turns client input into trusted parameters.
 """
+import os
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from .config import settings
 
@@ -84,6 +86,15 @@ def head_options(steps, guidance):
     ]
 
 
+def video_options():
+    return [
+        text("prompt", "Describe the motion", "", "Use a photo you have permission to animate. Keep prompts non-explicit."),
+        slider("frames", "Video length", 49, 17, 81, 16, "About 1 to 5 seconds at 16 fps."),
+        slider("steps", "Steps", 30, 10, 40, 1, "More steps add detail and take longer.", advanced=True),
+        text("seed", "Seed", "", "Same seed, same result. Empty is random.", advanced=True),
+    ]
+
+
 # ---------------------------------------------------------------------- models
 @dataclass(frozen=True)
 class Model:
@@ -97,10 +108,16 @@ class Model:
     max_sources: int = 8
     files: tuple = ()  # FaceFusion weights, or the LoRA file name
     base: str = ""  # head models only: "qwen" or "flux"
+    repo: str = ""
 
     def installed(self) -> bool:
         if self.mode == "face":
             return all((settings.ff_models / f"{name}.onnx").exists() for name in self.files)
+        if self.mode == "i2v":
+            hub = Path(os.environ.get("HF_HUB_CACHE") or Path(os.environ.get(
+                "HF_HOME", Path.home() / ".cache/huggingface")) / "hub")
+            snapshots = hub / f"models--{self.repo.replace('/', '--')}" / "snapshots"
+            return any(snapshots.glob("*/model_index.json")) if snapshots.exists() else False
         from .engines import find_lora
         return find_lora(self.files[0]) is not None
 
@@ -121,6 +138,12 @@ QWEN = dict(base="qwen", speed="Slow", media=("image",), options=head_options((2
 FLUX = dict(base="flux", speed="Fast", media=("image",), options=head_options((8, 4, 28, 1), None))
 
 MODELS = [
+    Model("wan_i2v_480p", "i2v", "Wan 2.1 I2V · 480p", "Image-to-video generation. Downloads on first use; GPU memory needs vary.",
+          speed="Slow", media=("image",), max_sources=0, options=video_options(),
+          repo="Wan-AI/Wan2.1-I2V-14B-480P-Diffusers"),
+    Model("wan_i2v_720p", "i2v", "Wan 2.1 I2V · 720p", "Higher-resolution image-to-video. Downloads on first use; needs more GPU memory.",
+          speed="Slow", media=("image",), max_sources=0, options=video_options(),
+          repo="Wan-AI/Wan2.1-I2V-14B-720P-Diffusers"),
     Model("head_flux_v1.1", "head", "FLUX klein · BFS 1.1", "Quick head swap, hair included. Start here.",
           files=("bfs_head_v1.1_optional_flux-klein_4b.safetensors",), **FLUX),
     Model("head_flux_v1", "head", "FLUX klein · BFS 1", "The first release of the same head swap. Sometimes blends hair better.",
@@ -183,4 +206,6 @@ def validate(model: Model, raw: dict) -> dict:
         if not params["seed"].isdigit():
             raise ValueError("Seed must be a whole number")
         params["seed"] = str(int(params["seed"]) % 2**31)
+    if model.mode == "i2v" and not params["prompt"]:
+        raise ValueError("'Describe the motion' cannot be empty")
     return params

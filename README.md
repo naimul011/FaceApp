@@ -14,19 +14,20 @@ Swap faces and whole heads from your Android phone, with the AI models running o
 
 - **Head swap**: replaces the whole head, hair included, and keeps the body, clothes, light and background. Photos only.
 - **Face swap**: replaces the face and keeps the original hair. Photos and videos.
+- **Image to video**: animates a photo with Wan 2.1 I2V at 480p or 720p. Photos only.
 - **One to eight photos of the new person.** Choose how they are used:
   - *Best match* uses the photo whose angle fits best.
   - *Combine all* shows the model up to three photos at once.
   - *One result per photo* makes a result from each, sorted by likeness.
   - *Identity lock* refines the new head using all of the photos.
-- **16 models** and 10 to 14 options each: which person to replace, likeness, face restoration, upscaling, masks, variations, seed and more.
+- **18 models**: swap models offer 10 to 14 options for likeness, restoration, masks and more; Wan I2V offers prompt, length, steps and seed.
 
 | Head swap | Face swap |
 |---|---|
 | FLUX.2 klein 4B + BFS 1.1 / BFS 1 (fast) | InSwapper, HyperSwap 1A/1B/1C, Ghost 1/2/3 |
 | Qwen-Image-Edit 2511 + BFS 5 / BFS 5 original (best quality) | SimSwap 256/512, HifiFace, UniFace, BlendSwap |
 
-Face models that are not on the computer yet are downloaded the first time they are used.
+Image-to-video uses the official Wan 2.1 I2V 14B 480p or 720p model. Models that are not on the computer yet are downloaded from Hugging Face the first time they are used.
 
 ## Set up the computer
 
@@ -42,8 +43,8 @@ cp .env.example .env    # only if your folders differ from the defaults
 ./run.sh --lan
 ```
 
-The head swap models (FLUX.2 klein 4B about 16 GB, Qwen-Image-Edit 2511 about 55 GB) download from Hugging Face on first use.
-Everything runs fastest with 27 GB (FLUX) or 64 GB (Qwen) of free GPU memory. With less, parts of the model move to system memory and it gets slower.
+The head swap models (FLUX.2 klein 4B about 16 GB, Qwen-Image-Edit 2511 about 55 GB) and Wan I2V models download from Hugging Face on first use.
+Everything runs fastest with 27 GB (FLUX), 64 GB (Qwen) or 56 GB (Wan) of free GPU memory. With less, parts of the model move to system memory and it gets slower. Wan I2V needs at least 10 GB free for 480p or 15 GB for 720p.
 
 ## Connect the phone
 
@@ -62,7 +63,7 @@ If it can't connect, allow TCP port 8443 in the computer's firewall.
 
 ## Use it responsibly
 
-Only swap people who have agreed to it. The app asks you to confirm that each time. Pictures containing nudity are refused, using FaceFusion's content check on both the inputs and the results of every model. Results carry an "AI-generated" note in their metadata.
+Only use photos of people who have agreed to it. The app asks you to confirm permission each time. Pictures containing nudity are refused using FaceFusion's content check; Wan I2V checks the source photo and every generated frame. Results carry an "AI-generated" note in their metadata.
 
 Model licences differ from this code. In particular, InsightFace models such as InSwapper are for non-commercial research use. Check each licence before using results commercially.
 

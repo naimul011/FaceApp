@@ -186,6 +186,50 @@ def face_swap(job, model: Model, params, sources, target, is_video):
     return [output]
 
 
+def image_to_video(job, model: Model, params, target):
+    frame_dir = job.dir / "wan_frames"
+    output = job.dir / "0.mp4"
+    try:
+        def on_event(event):
+            if event["event"] == "stage":
+                job.update(stage=event["stage"])
+            elif event["event"] == "progress":
+                job.update(progress=0.1 + 0.8 * event["done"] / event["total"])
+
+        result = diffusion.call(
+            on_event,
+            lambda: job.cancel_requested,
+            op="i2v",
+            repo=model.repo,
+            target=str(target),
+            frames_dir=str(frame_dir),
+            prompt=params["prompt"],
+            frames=params["frames"],
+            steps=params["steps"],
+            seed=params["seed"],
+        )
+        frames = [Path(path) for path in result["frames"]]
+        if not frames:
+            raise JobError("Wan did not return any video frames.")
+        checks = analyse(frames, job, faces=False)
+        if len(checks) != len(frames):
+            raise JobError("Could not check every generated video frame.")
+        if any(info["blocked"] for info in checks):
+            raise JobError(BLOCKED)
+        job.check()
+        run(job, [
+            "ffmpeg", "-y", "-v", "error", "-framerate", str(result["fps"]),
+            "-start_number", "1", "-i", frame_dir / "frame_%06d.png",
+            "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart", output,
+        ], "The video could not be saved.")
+        if not output.is_file() or output.stat().st_size == 0:
+            raise JobError("The video could not be saved.")
+        return output
+    finally:
+        shutil.rmtree(frame_dir, ignore_errors=True)
+
+
 # ------------------------------------------------------------------- head swap
 def head_region(size, face, others):
     """Box around one head with room for long hair, kept clear of neighbours."""
@@ -317,6 +361,19 @@ def mark(path: Path, is_video: bool, job):
 
 
 def process(job, model: Model, params, sources, target, is_video) -> list[dict]:
+    if model.mode == "i2v":
+        if is_video:
+            raise JobError(f"{model.label} needs a photo, not a video.")
+        job.update(stage="Checking the photo", progress=0.03)
+        if analyse([target], job, faces=False)[0]["blocked"]:
+            raise JobError(BLOCKED)
+        job.check()
+        output = image_to_video(job, model, params, target)
+        job.update(stage="Finishing", progress=0.97)
+        mark(output, True, job)
+        return [{"file": output.name, "kind": "video", "likeness": None,
+                 "width": None, "height": None}]
+
     job.update(stage="Checking the photos", progress=0.03)
     if is_video and params.get("max_seconds"):
         short = job.dir / "short.mp4"

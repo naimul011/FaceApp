@@ -6,6 +6,7 @@ requests; the server kills this process when idle, which frees all of its VRAM.
 import gc
 import math
 import os
+import random
 import sys
 import time
 from contextlib import contextmanager
@@ -24,6 +25,10 @@ PLACEMENTS = {
     "flux": (("full_gpu", 27_000), ("model_cpu", 13_000), ("sequential", 0)),
 }
 state = {"pipe": None, "key": None}
+WAN_NEGATIVE = (
+    "nudity, explicit sexual content, blurry, low quality, deformed, disfigured, "
+    "extra limbs, fused fingers, text, subtitles, watermark"
+)
 
 
 # ---------------------------------------------------------------- LoRA loading
@@ -141,6 +146,101 @@ def load(request, emit):
     return pipe
 
 
+def load_wan(repo, emit):
+    from diffusers import AutoencoderKLWan, WanImageToVideoPipeline
+    from diffusers.schedulers import UniPCMultistepScheduler
+
+    key = ("wan_i2v", repo)
+    if state["key"] == key:
+        return state["pipe"]
+    state.update(pipe=None, key=None)
+    gc.collect()
+    torch.cuda.empty_cache()
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("Wan I2V requires an NVIDIA GPU.")
+    free_mb = torch.cuda.mem_get_info()[0] // 2**20 - 1500
+    is_720p = "720P" in repo
+    placements = (
+        ("full_gpu", 56_000),
+        ("model_cpu", 36_000 if is_720p else 34_000),
+        ("sequential", 14_000 if is_720p else 9_000),
+    )
+    mode = next((name for name, need in placements if free_mb >= need), None)
+    if mode is None:
+        minimum = placements[-1][1] + 1500
+        raise RuntimeError(f"Wan I2V needs at least {minimum} MiB of free GPU memory.")
+
+    emit(event="stage", stage="Loading Wan I2V")
+    vae = AutoencoderKLWan.from_pretrained(repo, subfolder="vae", torch_dtype=torch.float32)
+    pipe = WanImageToVideoPipeline.from_pretrained(
+        repo, vae=vae, torch_dtype=torch.bfloat16
+    )
+    pipe.scheduler = UniPCMultistepScheduler.from_config(
+        pipe.scheduler.config, flow_shift=3.0
+    )
+    pipe.set_progress_bar_config(disable=True)
+    if mode == "full_gpu":
+        pipe.to("cuda")
+    elif mode == "model_cpu":
+        pipe.enable_model_cpu_offload()
+    else:
+        pipe.enable_sequential_cpu_offload()
+    try:
+        pipe.vae.enable_tiling()
+        pipe.vae.enable_slicing()
+    except AttributeError:
+        pass
+    state.update(pipe=pipe, key=key)
+    return pipe
+
+
+def image_dimensions(image, max_area, patch=16):
+    scale = math.sqrt(max_area / (image.width * image.height))
+    width = max(patch, round(image.width * scale / patch) * patch)
+    height = max(patch, round(image.height * scale / patch) * patch)
+    return width, height
+
+
+def image_to_video(request, emit):
+    pipe = load_wan(request["repo"], emit)
+    image = Image.open(request["target"]).convert("RGB")
+    max_area = 1280 * 720 if "720P" in request["repo"] else 832 * 480
+    width, height = image_dimensions(image, max_area)
+    image = image.resize((width, height), Image.Resampling.LANCZOS)
+    steps = int(request["steps"])
+    frames = int(request["frames"])
+    seed = int(request["seed"]) if request["seed"] else random.randrange(2**31)
+
+    def on_step(_pipe, step, _timestep, kwargs):
+        emit(event="progress", done=step + 1, total=steps)
+        return kwargs
+
+    emit(event="stage", stage="Generating video")
+    result = pipe(
+        image=image,
+        prompt=request["prompt"],
+        negative_prompt=WAN_NEGATIVE,
+        width=width,
+        height=height,
+        num_frames=frames,
+        num_inference_steps=steps,
+        guidance_scale=5.0,
+        generator=torch.Generator(device="cpu").manual_seed(seed),
+        callback_on_step_end=on_step,
+    )
+    output_dir = request["frames_dir"]
+    os.makedirs(output_dir, exist_ok=True)
+    paths = []
+    for index, frame in enumerate(result.frames[0], start=1):
+        path = os.path.join(output_dir, f"frame_{index:06d}.png")
+        frame.save(path)
+        paths.append(path)
+    if len(paths) != frames:
+        raise RuntimeError("Wan returned an unexpected number of frames.")
+    return {"frames": paths, "fps": 16}
+
+
 # ------------------------------------------------------------------- inference
 def fit(image, megapixels, upscale=False, multiple=32):
     scale = math.sqrt(megapixels * 1e6 / (image.width * image.height))
@@ -174,4 +274,4 @@ def swap(request, emit):
     return {"output": request["output"]}
 
 
-serve({"swap": swap})
+serve({"swap": swap, "i2v": image_to_video})

@@ -1,6 +1,7 @@
 """Fast checks that need no GPU: .venv/bin/python -m pytest"""
 import io
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -36,6 +37,15 @@ def submit(client, sources=1, **data):
                        + [("sources", ("s", picture("blue"), "image/png"))] * sources)
 
 
+def submit_i2v(client, **data):
+    return client.post(
+        "/api/jobs",
+        data={"model": "wan_i2v_480p", "consent": "true",
+              "params": '{"prompt":"A person waves hello"}', **data},
+        files=[("target", ("t", picture(), "image/png"))],
+    )
+
+
 def finished(client, job_id):
     for _ in range(100):
         job = client.get(f"/api/jobs/{job_id}").json()
@@ -58,6 +68,70 @@ def test_consent_is_required(client):
 def test_source_limits(client):
     assert submit(client, sources=9).status_code == 400
     assert submit(client, sources=2, model="blendswap_256").status_code == 400
+
+
+def test_i2v_accepts_a_photo_without_source_photos(client, monkeypatch):
+    monkeypatch.setattr(engines, "analyse", lambda paths, job=None, **_: [{"blocked": False} for _ in paths])
+
+    def generate(job, *_):
+        output = job.dir / "0.mp4"
+        output.write_bytes(b"video")
+        return output
+
+    monkeypatch.setattr(engines, "image_to_video", generate)
+    monkeypatch.setattr(engines, "mark", lambda *args: None)
+    response = submit_i2v(client)
+    assert response.status_code == 200
+    job = finished(client, response.json()["id"])
+    assert job["status"] == "done"
+    assert job["mode"] == "i2v"
+    assert job["results"][0]["kind"] == "video"
+
+
+def test_i2v_requires_a_prompt_and_rejects_source_photos(client):
+    empty_prompt = submit_i2v(client, params='{"prompt":"   "}')
+    assert empty_prompt.status_code == 400
+
+    with_source = client.post(
+        "/api/jobs",
+        data={"model": "wan_i2v_480p", "consent": "true",
+              "params": '{"prompt":"A person waves hello"}'},
+        files=[("target", ("t", picture(), "image/png")),
+               ("sources", ("s", picture("blue"), "image/png"))],
+    )
+    assert with_source.status_code == 400
+
+
+@pytest.mark.parametrize(("checked_count", "error"), [(3, "contains nudity"), (2, "Could not check every")])
+def test_i2v_checks_every_generated_frame_before_encoding(tmp_path, monkeypatch, checked_count, error):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    job = jobs.Job(model="wan_i2v_480p", mode="i2v", params={})
+    job.dir.mkdir(parents=True)
+    checked = []
+
+    def generate(_on_event, _cancelled, **request):
+        frame_dir = Path(request["frames_dir"])
+        frame_dir.mkdir()
+        paths = []
+        for index in range(1, 4):
+            path = frame_dir / f"frame_{index:06d}.png"
+            Image.new("RGB", (20, 20)).save(path)
+            paths.append(str(path))
+        return {"frames": paths, "fps": 16}
+
+    def analyse(paths, job=None, **_):
+        checked.extend(paths)
+        return [{"blocked": i == 1} for i, _ in enumerate(paths[:checked_count])]
+
+    monkeypatch.setattr(engines.diffusion, "call", generate)
+    monkeypatch.setattr(engines, "analyse", analyse)
+    monkeypatch.setattr(engines, "run", lambda *args, **kwargs: pytest.fail("encoded a blocked video"))
+
+    params = catalog.validate(catalog.BY_ID["wan_i2v_480p"], {"prompt": "A person waves hello"})
+    with pytest.raises(engines.JobError, match=error):
+        engines.image_to_video(job, catalog.BY_ID["wan_i2v_480p"], params, tmp_path / "target.png")
+    assert len(checked) == 3
+    assert not (job.dir / "wan_frames").exists()
 
 
 @pytest.mark.parametrize("blocked_index", [0, 1])
@@ -102,7 +176,10 @@ def test_inputs_are_deleted_and_result_is_marked(client, monkeypatch):
 @pytest.mark.parametrize("model", catalog.MODELS, ids=lambda m: m.id)
 def test_defaults_are_valid(model):
     defaults = {o["id"]: o["default"] for o in model.options}
-    assert catalog.validate(model, {}) == defaults
+    if model.mode == "i2v":
+        defaults["prompt"] = "A person waves hello"
+    checked = catalog.validate(model, defaults)
+    assert checked == defaults
 
 
 def test_bad_options_are_refused():
