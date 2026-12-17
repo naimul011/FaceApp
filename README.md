@@ -54,6 +54,19 @@ Everything runs fastest with 27 GB (FLUX), 64 GB (Qwen) or 56 GB (Wan) of free G
 The phone must be able to reach the computer: same Wi-Fi, or a VPN such as Tailscale (`./run.sh --lan --address <VPN address>`).
 If it can't connect, allow TCP port 8443 in the computer's firewall.
 
+### When the computer is on another network
+
+If a laptop can reach the computer over SSH (for example through a work VPN) and shares Wi-Fi with the phone, let it relay:
+
+```bash
+# on the computer: LAPTOP_IP is the laptop's Wi-Fi address, such as 192.168.1.20
+./run.sh --address LAPTOP_IP
+# on the laptop: keep this running
+ssh -N -L 0.0.0.0:8443:127.0.0.1:8443 USER@COMPUTER
+```
+
+The server stays closed to the network, and the app still checks the computer's own certificate.
+
 ## Security and privacy
 
 - Traffic is encrypted. The QR code carries the fingerprint of the server's certificate, and the app talks to that computer only.

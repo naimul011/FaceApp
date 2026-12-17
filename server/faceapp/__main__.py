@@ -52,7 +52,7 @@ def main():
     parser = argparse.ArgumentParser(prog="faceapp")
     parser.add_argument("--lan", action="store_true", help="accept connections from other devices")
     parser.add_argument("--port", type=int, default=8443)
-    parser.add_argument("--address", help="address to put in the pairing code, if the detected one is wrong")
+    parser.add_argument("--address", help="address the phone should use, for example a laptop that forwards the port")
     args = parser.parse_args()
 
     cert, key, fingerprint = certificate()
@@ -65,6 +65,7 @@ def main():
             print("\nNOTE: this computer has a public internet address, so the port may be reachable from anywhere.\n"
                   "Traffic is encrypted and needs the token below, but allow only your own network in the firewall\n"
                   "if you can, for example: sudo ufw allow from <your network> to any port", args.port)
+    if args.lan or args.address:
         print("\nScan this in the app, or paste the link. Treat it like a password.\n")
         segno.make(link).terminal(compact=True)
     else:
