@@ -54,13 +54,20 @@ data class UiState(
     val blocker
         get() = when {
             model == null -> "Connect to your computer first"
-            target == null -> if (mode == "i2v") "Add a photo to animate" else "Add the picture to change"
-            mode != "i2v" && sources.isEmpty() -> "Add a photo of the new ${if (mode == "head") "head" else "face"}"
+            target == null -> when (mode) {
+                "i2v" -> "Add a photo to animate"
+                "edit" -> "Add a photo to edit"
+                else -> "Add the picture to change"
+            }
+            mode !in listOf("i2v", "edit") && sources.isEmpty() ->
+                "Add a photo of the new ${if (mode == "head") "head" else "face"}"
             mode == "i2v" && target.isVideo -> "Image-to-video needs a photo"
+            mode == "edit" && target.isVideo -> "Image editing needs a photo"
             target.isVideo && "video" !in model!!.media -> "Head swap works on photos only"
-            mode == "i2v" && model!!.options.firstOrNull { it.id == "prompt" }
-                ?.let { value(it).contentOrNull.isNullOrBlank() } == true -> "Describe the motion"
-            mode != "i2v" && sources.size > model!!.maxSources ->
+            mode in listOf("i2v", "edit") && model!!.options.firstOrNull { it.id == "prompt" }
+                ?.let { value(it).contentOrNull.isNullOrBlank() } == true ->
+                if (mode == "i2v") "Describe the motion" else "Describe the edit"
+            mode !in listOf("i2v", "edit") && sources.size > model!!.maxSources ->
                 "${model!!.label} uses ${model!!.maxSources} photo. Remove the others"
             !consent -> "Confirm you have permission"
             else -> null
@@ -205,7 +212,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         set { copy(submitting = true) }
         attempt({ set { copy(submitting = false, message = it) } }) {
             val params = JsonObject(now.options.associate { it.id to now.value(it) })
-            val sources = if (model.mode == "i2v") emptyList() else now.sources.map { it.file }
+            val sources = if (model.mode in listOf("i2v", "edit")) emptyList() else now.sources.map { it.file }
             val job = api!!.submit(model.id, params, now.target!!.file, now.target.isVideo, sources)
             set { copy(submitting = false, jobs = listOf(job) + jobs.filter { it.id != job.id }, tab = Tab.Results) }
             refresh()

@@ -95,11 +95,25 @@ def video_options():
     ]
 
 
+def edit_options(base):
+    qwen = base == "qwen"
+    return [
+        text("prompt", "Edit instruction", "", "Describe a non-explicit change to this photo."),
+        toggle("keep_source_size", "Keep original dimensions", True, "Resize the result back to this photo's dimensions."),
+        slider("megapixels", "Working size (MP)", 1.0, 0.5, 2.0, 0.25,
+               "Higher detail takes more time and GPU memory.", advanced=True),
+        slider("steps", "Steps", 40 if qwen else 28, 8 if qwen else 4, 50 if qwen else 40, 1,
+               "More steps add detail and take longer.", advanced=True),
+        slider("guidance", "Guidance", 4.0, 1.0, 8.0, 0.5, advanced=True),
+        text("seed", "Seed", "", "Same seed, same result. Empty is random.", advanced=True),
+    ]
+
+
 # ---------------------------------------------------------------------- models
 @dataclass(frozen=True)
 class Model:
     id: str
-    mode: str  # "face" or "head"
+    mode: str
     label: str
     blurb: str
     options: list = field(default_factory=list)
@@ -107,43 +121,74 @@ class Model:
     media: tuple = ("image", "video")
     max_sources: int = 8
     files: tuple = ()  # FaceFusion weights, or the LoRA file name
-    base: str = ""  # head models only: "qwen" or "flux"
-    repo: str = ""
+    base: str = ""  # head and edit models: "qwen" or "flux"
+    repo: str = ""  # the diffusers repo, for edit and image-to-video models
+    download_gb: float = 0.0  # size of that repo on Hugging Face, before the first use
 
     def installed(self) -> bool:
         if self.mode == "face":
             return all((settings.ff_models / f"{name}.onnx").exists() for name in self.files)
-        if self.mode == "i2v":
-            hub = Path(os.environ.get("HF_HUB_CACHE") or Path(os.environ.get(
-                "HF_HOME", Path.home() / ".cache/huggingface")) / "hub")
-            snapshots = hub / f"models--{self.repo.replace('/', '--')}" / "snapshots"
-            return any(snapshots.glob("*/model_index.json")) if snapshots.exists() else False
+        if self.mode in ("i2v", "edit"):
+            return repo_cached(self.repo)
         from .engines import find_lora
         return find_lora(self.files[0]) is not None
+
+    def pending_gb(self) -> float:
+        """Gigabytes this model still has to download before it can run."""
+        if self.mode == "head":
+            base = self.repo_for_head()
+            return (0.0 if repo_cached(base) else self.download_gb) + (0.0 if self.installed() else LORA_GB)
+        return 0.0 if self.installed() else self.download_gb
+
+    def repo_for_head(self) -> str:
+        return settings.qwen_repo if self.base == "qwen" else settings.flux_repo
 
     def public(self) -> dict:
         return {"id": self.id, "mode": self.mode, "label": self.label, "blurb": self.blurb,
                 "speed": self.speed, "media": list(self.media), "installed": self.installed(),
+                "pending_gb": round(self.pending_gb(), 1),
                 "max_sources": min(self.max_sources, settings.max_sources), "options": self.options}
+
+
+LORA_GB = 1.5  # one BFS head LoRA
+
+
+def repo_cached(repo: str) -> bool:
+    """True when the repo's model files are already in the Hugging Face cache."""
+    hub = Path(os.environ.get("HF_HUB_CACHE") or Path(os.environ.get(
+        "HF_HOME", Path.home() / ".cache/huggingface")) / "hub")
+    snapshots = hub / f"models--{repo.replace('/', '--')}" / "snapshots"
+    return snapshots.exists() and any(snapshots.glob("*/model_index.json"))
 
 
 B256 = ["256x256", "512x512", "768x768", "1024x1024"]
 
 
 def face(id, label, blurb, boosts=B256, weight=True, cross=None, **kw):
-    return Model(id, "face", label, blurb, face_options(boosts, weight), files=(id, *([cross] if cross else [])), **kw)
+    return Model(id, "face", label, blurb, face_options(boosts, weight), files=(id, *([cross] if cross else [])),
+                 download_gb=1.0, **kw)
 
 
-QWEN = dict(base="qwen", speed="Slow", media=("image",), options=head_options((20, 8, 50, 1), (3.0, 1.0, 8.0, 0.5)))
-FLUX = dict(base="flux", speed="Fast", media=("image",), options=head_options((8, 4, 28, 1), None))
+QWEN = dict(base="qwen", speed="Slow", media=("image",), options=head_options((20, 8, 50, 1), (3.0, 1.0, 8.0, 0.5)),
+            download_gb=57.7)
+FLUX = dict(base="flux", speed="Fast", media=("image",), options=head_options((8, 4, 28, 1), None), download_gb=23.7)
 
 MODELS = [
+    Model("edit_qwen", "edit", "Qwen Image Edit · 2511", "Detailed photo edits. Slower; needs more GPU memory.",
+          speed="Slow", media=("image",), max_sources=0, options=edit_options("qwen"),
+          base="qwen", repo=settings.qwen_repo, download_gb=57.7),
+    Model("edit_flux", "edit", "FLUX.2 klein · 4B", "Faster photo edits with fewer steps.",
+          speed="Fast", media=("image",), max_sources=0, options=edit_options("flux"),
+          base="flux", repo=settings.flux_repo, download_gb=23.7),
+    Model("edit_flux_9b", "edit", "FLUX.2 klein · 9B", "Higher-quality photo edits than the 4B model. Slower; needs more GPU memory.",
+          speed="Medium", media=("image",), max_sources=0, options=edit_options("flux"),
+          base="flux", repo="black-forest-labs/FLUX.2-klein-9B", download_gb=52.9),
     Model("wan_i2v_480p", "i2v", "Wan 2.1 I2V · 480p", "Image-to-video generation. Downloads on first use; GPU memory needs vary.",
           speed="Slow", media=("image",), max_sources=0, options=video_options(),
-          repo="Wan-AI/Wan2.1-I2V-14B-480P-Diffusers"),
+          repo="Wan-AI/Wan2.1-I2V-14B-480P-Diffusers", download_gb=90.1),
     Model("wan_i2v_720p", "i2v", "Wan 2.1 I2V · 720p", "Higher-resolution image-to-video. Downloads on first use; needs more GPU memory.",
           speed="Slow", media=("image",), max_sources=0, options=video_options(),
-          repo="Wan-AI/Wan2.1-I2V-14B-720P-Diffusers"),
+          repo="Wan-AI/Wan2.1-I2V-14B-720P-Diffusers", download_gb=90.1),
     Model("head_flux_v1.1", "head", "FLUX klein · BFS 1.1", "Quick head swap, hair included. Start here.",
           files=("bfs_head_v1.1_optional_flux-klein_4b.safetensors",), **FLUX),
     Model("head_flux_v1", "head", "FLUX klein · BFS 1", "The first release of the same head swap. Sometimes blends hair better.",
@@ -206,6 +251,6 @@ def validate(model: Model, raw: dict) -> dict:
         if not params["seed"].isdigit():
             raise ValueError("Seed must be a whole number")
         params["seed"] = str(int(params["seed"]) % 2**31)
-    if model.mode == "i2v" and not params["prompt"]:
-        raise ValueError("'Describe the motion' cannot be empty")
+    if model.mode in ("i2v", "edit") and not params["prompt"]:
+        raise ValueError(f"'{next(o['label'] for o in model.options if o['id'] == 'prompt')}' cannot be empty")
     return params

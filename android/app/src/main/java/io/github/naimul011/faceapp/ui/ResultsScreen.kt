@@ -103,6 +103,7 @@ private fun JobCard(job: Job, model: AppViewModel, loader: ImageLoader, open: (I
             Text(when (job.mode) {
                 "head" -> "Head swap"
                 "i2v" -> "Image to video"
+                "edit" -> "Image edit"
                 else -> "Face swap"
             }, fontWeight = FontWeight.SemiBold)
             Text(listOfNotNull(job.modelLabel, job.seconds?.let { "${it.roundToInt()} s" }).joinToString(" · "),

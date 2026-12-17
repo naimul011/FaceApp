@@ -70,6 +70,7 @@ fun SwapScreen(state: UiState, model: AppViewModel, loader: ImageLoader) {
     val sourcePicker = rememberLauncherForActivityResult(PickMultipleVisualMedia(8)) { if (it.isNotEmpty()) model.addSources(it) }
     val head = state.mode == "head"
     val i2v = state.mode == "i2v"
+    val imageEdit = state.mode == "edit"
     val part = if (head) "head" else "face"
 
     Column(Modifier.fillMaxSize().imePadding()) {
@@ -78,13 +79,15 @@ fun SwapScreen(state: UiState, model: AppViewModel, loader: ImageLoader) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                listOf("head" to "Head", "face" to "Face", "i2v" to "Animate").forEachIndexed { i, (mode, label) ->
-                    SegmentedButton(state.mode == mode, { model.setMode(mode) }, SegmentedButtonDefaults.itemShape(i, 3)) { Text(label) }
+                listOf("head" to "Head", "face" to "Face", "i2v" to "Animate", "edit" to "Edit")
+                    .forEachIndexed { i, (mode, label) ->
+                    SegmentedButton(state.mode == mode, { model.setMode(mode) }, SegmentedButtonDefaults.itemShape(i, 4)) { Text(label) }
                 }
             }
             Text(
                 when {
                     i2v -> "Generate a short video from a photo with Wan 2.1."
+                    imageEdit -> "Edit a photo with Qwen Image Edit or FLUX.2 klein."
                     head -> "Replaces the whole head, hair included, in a photo."
                     else -> "Replaces the face and keeps the original hair. Works on photos and videos."
                 },
@@ -93,14 +96,15 @@ fun SwapScreen(state: UiState, model: AppViewModel, loader: ImageLoader) {
             if (state.catalog == null) ConnectionPanel(state, model::connect)
 
             Panel {
-                Heading("Picture to change")
+                Heading(if (imageEdit) "Photo to edit" else "Picture to change")
                 Spacer(Modifier.height(12.dp))
-                TargetPicker(state.target, head || i2v, loader, model::clearTarget) {
-                    targetPicker.launch(PickVisualMediaRequest(if (head || i2v) PickVisualMedia.ImageOnly else PickVisualMedia.ImageAndVideo))
+                val imageOnly = head || i2v || imageEdit
+                TargetPicker(state.target, imageOnly, loader, model::clearTarget) {
+                    targetPicker.launch(PickVisualMediaRequest(if (imageOnly) PickVisualMedia.ImageOnly else PickVisualMedia.ImageAndVideo))
                 }
             }
 
-            if (!i2v) {
+            if (!i2v && !imageEdit) {
                 Panel {
                     Heading("New $part", "One photo works. Several photos of the same person, from different angles, look more like them.")
                     Spacer(Modifier.height(12.dp))
@@ -136,14 +140,18 @@ fun SwapScreen(state: UiState, model: AppViewModel, loader: ImageLoader) {
                 Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
             ) {
                 Checkbox(state.consent, null)
-                Text(if (i2v) "I have permission to use this photo, and I won't use the result to deceive or harm anyone."
+                Text(if (i2v || imageEdit) "I have permission to use this photo, and I won't use the result to deceive or harm anyone."
                     else "I have permission from the people in these pictures, and I won't use the result to deceive or harm anyone.",
                     style = MaterialTheme.typography.bodyMedium)
             }
         }
         Surface(color = MaterialTheme.colorScheme.background) {
             PrimaryButton(
-                state.blocker ?: if (i2v) "Generate video" else "Swap $part",
+                state.blocker ?: when {
+                    i2v -> "Generate video"
+                    imageEdit -> "Edit image"
+                    else -> "Swap $part"
+                },
                 model::submit, Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                 enabled = state.blocker == null && !state.importing, busy = state.submitting || state.importing,
             )
@@ -211,7 +219,12 @@ private fun ModelCard(model: SwapModel, selected: Boolean, onClick: () -> Unit) 
         Column(Modifier.padding(12.dp), Arrangement.spacedBy(4.dp)) {
             Text(model.label, fontWeight = FontWeight.SemiBold)
             Text(model.blurb, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            Text(if (model.installed) model.speed else "${model.speed} · downloads on first use",
+            Text(
+                when {
+                    model.installed -> model.speed
+                    model.pendingGb > 0 -> "${model.speed} · downloads ${"%.0f".format(model.pendingGb)} GB on first use"
+                    else -> "${model.speed} · downloads on first use"
+                },
                 style = MaterialTheme.typography.labelMedium, color = colors.secondary)
         }
     }

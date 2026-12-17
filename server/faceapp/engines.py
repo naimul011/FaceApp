@@ -14,6 +14,8 @@ from .workers import JobError, cuda_env, diffusion, friendly, vision
 
 LORA_REPO = "Alissonerdx/BFS-Best-Face-Swap"
 MARK = "AI-generated: face or head swapped with FaceApp"
+EDIT_MARK = "AI-generated: image edited with FaceApp"
+I2V_MARK = "AI-generated: video made from an image with FaceApp"
 HEAD_PROMPT = (
     "head_swap: start with Picture 1 as the base image, keeping its lighting, environment, and background. "
     "Remove the head from Picture 1 completely and replace it with the head from Picture 2, strictly preserving "
@@ -230,6 +232,40 @@ def image_to_video(job, model: Model, params, target):
         shutil.rmtree(frame_dir, ignore_errors=True)
 
 
+def image_edit(job, model: Model, params, target):
+    output = job.dir / "0.png"
+
+    def on_event(event):
+        if event["event"] == "stage":
+            job.update(stage=event["stage"])
+        elif event["event"] == "progress":
+            job.update(progress=0.1 + 0.8 * event["done"] / event["total"])
+
+    result = diffusion.call(
+        on_event,
+        lambda: job.cancel_requested,
+        op="edit",
+        base=model.base,
+        repo=model.repo,
+        target=str(target),
+        output=str(output),
+        prompt=params["prompt"],
+        steps=params["steps"],
+        guidance=params["guidance"],
+        megapixels=params["megapixels"],
+        seed=params["seed"],
+        keep_source_size=params["keep_source_size"],
+    )
+    if result.get("output") != str(output) or not output.is_file() or output.stat().st_size == 0:
+        raise JobError("The edited photo could not be saved.")
+    checks = analyse([output], job, faces=False)
+    if len(checks) != 1:
+        raise JobError("Could not check the edited photo.")
+    if checks[0]["blocked"]:
+        raise JobError(BLOCKED)
+    return output
+
+
 # ------------------------------------------------------------------- head swap
 def head_region(size, face, others):
     """Box around one head with room for long hair, kept clear of neighbours."""
@@ -347,32 +383,41 @@ def head_swap(job, model: Model, params, sources, source_faces, target, target_f
 
 
 # ------------------------------------------------------------------ entrypoint
-def mark(path: Path, is_video: bool, job):
+def mark(path: Path, is_video: bool, job, note=MARK):
     """Record in the file's metadata that the picture is synthetic."""
     if is_video:
         tagged = path.with_name("tagged.mp4")
-        run(job, ["ffmpeg", "-y", "-v", "error", "-i", path, "-map", "0", "-c", "copy", "-metadata", f"comment={MARK}",
+        run(job, ["ffmpeg", "-y", "-v", "error", "-i", path, "-map", "0", "-c", "copy", "-metadata", f"comment={note}",
                   "-movflags", "+faststart", tagged], "The video could not be saved.")
         tagged.replace(path)
     else:
         info = PngImagePlugin.PngInfo()
-        info.add_text("Comment", MARK)
+        info.add_text("Comment", note)
         Image.open(path).convert("RGB").save(path, pnginfo=info)
 
 
 def process(job, model: Model, params, sources, target, is_video) -> list[dict]:
-    if model.mode == "i2v":
+    if model.mode in ("i2v", "edit"):
         if is_video:
             raise JobError(f"{model.label} needs a photo, not a video.")
         job.update(stage="Checking the photo", progress=0.03)
-        if analyse([target], job, faces=False)[0]["blocked"]:
+        input_checks = analyse([target], job, faces=False)
+        if len(input_checks) != 1:
+            raise JobError("Could not check the source photo.")
+        if input_checks[0]["blocked"]:
             raise JobError(BLOCKED)
         job.check()
-        output = image_to_video(job, model, params, target)
+        if model.mode == "i2v":
+            output = image_to_video(job, model, params, target)
+            is_output_video = True
+        else:
+            output = image_edit(job, model, params, target)
+            is_output_video = False
         job.update(stage="Finishing", progress=0.97)
-        mark(output, True, job)
-        return [{"file": output.name, "kind": "video", "likeness": None,
-                 "width": None, "height": None}]
+        mark(output, is_output_video, job, I2V_MARK if is_output_video else EDIT_MARK)
+        size = None if is_output_video else Image.open(output).size
+        return [{"file": output.name, "kind": "video" if is_output_video else "image", "likeness": None,
+                 "width": size[0] if size else None, "height": size[1] if size else None}]
 
     job.update(stage="Checking the photos", progress=0.03)
     if is_video and params.get("max_seconds"):

@@ -2,7 +2,7 @@
 
 Swap faces and whole heads from your Android phone, with the AI models running on **your own computer**. No cloud, no account.
 
-**[Download the APK](dist/FaceApp-1.1.0.apk)** (Android 10 or newer)
+**[Download the APK](dist/FaceApp-1.2.0.apk)** (Android 10 or newer)
 
 | Pick pictures | Tune | Results |
 |---|---|---|
@@ -20,7 +20,7 @@ Swap faces and whole heads from your Android phone, with the AI models running o
   - *Combine all* shows the model up to three photos at once.
   - *One result per photo* makes a result from each, sorted by likeness.
   - *Identity lock* refines the new head using all of the photos.
-- **18 models**: swap models offer 10 to 14 options for likeness, restoration, masks and more; Wan I2V offers prompt, length, steps and seed.
+- **20 models**: swap models offer 10 to 14 options for likeness, restoration, masks and more; image editing and Wan I2V include prompt, quality and seed options.
 
 | Head swap | Face swap |
 |---|---|
@@ -28,6 +28,7 @@ Swap faces and whole heads from your Android phone, with the AI models running o
 | Qwen-Image-Edit 2511 + BFS 5 / BFS 5 original (best quality) | SimSwap 256/512, HifiFace, UniFace, BlendSwap |
 
 Image-to-video uses the official Wan 2.1 I2V 14B 480p or 720p model. Models that are not on the computer yet are downloaded from Hugging Face the first time they are used.
+Image editing uses Qwen-Image-Edit 2511 (20B) or FLUX.2 klein (4B), with the same local model cache as head swap.
 
 ## Set up the computer
 
@@ -43,7 +44,7 @@ cp .env.example .env    # only if your folders differ from the defaults
 ./run.sh --lan
 ```
 
-The head swap models (FLUX.2 klein 4B about 16 GB, Qwen-Image-Edit 2511 about 55 GB) and Wan I2V models download from Hugging Face on first use.
+The head swap, image edit and Wan I2V models download from Hugging Face on first use when they are not already cached.
 Everything runs fastest with 27 GB (FLUX), 64 GB (Qwen) or 56 GB (Wan) of free GPU memory. With less, parts of the model move to system memory and it gets slower. Wan I2V needs at least 10 GB free for 480p or 15 GB for 720p.
 
 ## Connect the phone
@@ -76,7 +77,7 @@ The server stays closed to the network, and the app still checks the computer's 
 
 ## Use it responsibly
 
-Only use photos of people who have agreed to it. The app asks you to confirm permission each time. Pictures containing nudity are refused using FaceFusion's content check; Wan I2V checks the source photo and every generated frame. Results carry an "AI-generated" note in their metadata.
+Only use photos of people who have agreed to it. The app asks you to confirm permission each time. Pictures containing nudity are refused using FaceFusion's content check; image edits check the source and result, and Wan I2V checks the source and every generated frame. Results carry an "AI-generated" note in their metadata.
 
 Model licences differ from this code. In particular, InsightFace models such as InSwapper are for non-commercial research use. Check each licence before using results commercially.
 

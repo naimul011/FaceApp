@@ -102,18 +102,22 @@ def create_job(model: str = Form(...), params: str = Form("{}"), consent: bool =
         raise HTTPException(400, "That model does not exist.")
     if not consent:
         raise HTTPException(400, "Confirm that you have permission to use these pictures.")
-    if spec.mode == "i2v" and sources:
-        raise HTTPException(400, "Image-to-video takes one photo and no source photos.")
-    if spec.mode != "i2v" and not sources:
+    if spec.mode in ("i2v", "edit") and sources:
+        raise HTTPException(400, f"{spec.label} takes one photo and no source photos.")
+    if spec.mode not in ("i2v", "edit") and not sources:
         raise HTTPException(400, "Add at least one source photo.")
     if len(sources) > min(spec.max_sources, settings.max_sources):
         raise HTTPException(400, f"{spec.label} takes at most {min(spec.max_sources, settings.max_sources)} photos.")
     is_video = (target.content_type or "").startswith("video/")
-    if spec.mode == "i2v" and is_video:
+    if spec.mode in ("i2v", "edit") and is_video:
         raise HTTPException(400, f"{spec.label} needs a photo, not a video.")
     if is_video and "video" not in spec.media:
         raise HTTPException(400, f"{spec.label} works on photos only.")
-    if free_disk() < settings.min_free_disk_gb:
+    need, free = spec.pending_gb(), free_disk()
+    if need and free - need < settings.min_free_disk_gb:
+        raise HTTPException(507, f"{spec.label} still has to download about {need:.0f} GB, but only "
+                                 f"{free:.0f} GB is free. Free up disk space or choose another model.")
+    if free < settings.min_free_disk_gb:
         raise HTTPException(507, "The computer is almost out of disk space.")
     try:
         raw = json.loads(params)

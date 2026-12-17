@@ -46,6 +46,15 @@ def submit_i2v(client, **data):
     )
 
 
+def submit_edit(client, **data):
+    return client.post(
+        "/api/jobs",
+        data={"model": "edit_qwen", "consent": "true",
+              "params": '{"prompt":"Add a blue sky"}', **data},
+        files=[("target", ("t", picture(), "image/png"))],
+    )
+
+
 def finished(client, job_id):
     for _ in range(100):
         job = client.get(f"/api/jobs/{job_id}").json()
@@ -100,6 +109,67 @@ def test_i2v_requires_a_prompt_and_rejects_source_photos(client):
                ("sources", ("s", picture("blue"), "image/png"))],
     )
     assert with_source.status_code == 400
+
+
+def test_image_edit_accepts_a_photo_without_source_photos(client, monkeypatch):
+    monkeypatch.setattr(engines, "analyse", lambda paths, job=None, **_: [{"blocked": False} for _ in paths])
+
+    def edit(job, *_):
+        output = job.dir / "0.png"
+        Image.new("RGB", (50, 50)).save(output)
+        return output
+
+    monkeypatch.setattr(engines, "image_edit", edit)
+    response = submit_edit(client)
+    assert response.status_code == 200
+    job = finished(client, response.json()["id"])
+    assert job["status"] == "done"
+    assert job["mode"] == "edit"
+    assert job["results"][0]["kind"] == "image"
+    assert job["results"][0]["width"] == 50
+    result = Image.open(settings.jobs_dir / job["id"] / job["results"][0]["file"])
+    assert result.info["Comment"] == engines.EDIT_MARK
+
+
+def test_edit_requires_an_instruction_and_rejects_source_photos(client):
+    empty_prompt = submit_edit(client, params='{"prompt":"   "}')
+    assert empty_prompt.status_code == 400
+    with_source = client.post(
+        "/api/jobs",
+        data={"model": "edit_qwen", "consent": "true", "params": '{"prompt":"Add a blue sky"}'},
+        files=[("target", ("t", picture(), "image/png")),
+               ("sources", ("s", picture("blue"), "image/png"))],
+    )
+    assert with_source.status_code == 400
+
+
+def test_image_edit_rejects_a_blocked_output(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    job = jobs.Job(model="edit_qwen", mode="edit", params={})
+    job.dir.mkdir(parents=True)
+
+    def generate(_on_event, _cancelled, **request):
+        Image.new("RGB", (50, 50)).save(request["output"])
+        return {"output": request["output"]}
+
+    monkeypatch.setattr(engines.diffusion, "call", generate)
+    monkeypatch.setattr(engines, "analyse", lambda paths, job=None, **_: [{"blocked": True}])
+    model = catalog.BY_ID["edit_qwen"]
+    params = catalog.validate(model, {"prompt": "Add a blue sky"})
+    with pytest.raises(engines.JobError, match="contains nudity"):
+        engines.image_edit(job, model, params, tmp_path / "target.png")
+
+
+def test_image_edit_fails_closed_when_source_check_returns_no_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    job = jobs.Job(model="edit_qwen", mode="edit", params={})
+    job.dir.mkdir(parents=True)
+    monkeypatch.setattr(engines, "analyse", lambda *args, **kwargs: [])
+    monkeypatch.setattr(engines, "image_edit", lambda *args: pytest.fail("edited an unchecked photo"))
+    model = catalog.BY_ID["edit_qwen"]
+    params = catalog.validate(model, {"prompt": "Add a blue sky"})
+    with pytest.raises(engines.JobError, match="Could not check the source photo"):
+        engines.process(job, model, params, [], tmp_path / "target.png", False)
 
 
 @pytest.mark.parametrize(("checked_count", "error"), [(3, "contains nudity"), (2, "Could not check every")])
@@ -176,7 +246,7 @@ def test_inputs_are_deleted_and_result_is_marked(client, monkeypatch):
 @pytest.mark.parametrize("model", catalog.MODELS, ids=lambda m: m.id)
 def test_defaults_are_valid(model):
     defaults = {o["id"]: o["default"] for o in model.options}
-    if model.mode == "i2v":
+    if model.mode in ("i2v", "edit"):
         defaults["prompt"] = "A person waves hello"
     checked = catalog.validate(model, defaults)
     assert checked == defaults
@@ -208,3 +278,41 @@ def test_best_match_prefers_the_same_angle():
     faces = [{"yaw": y, "score": 0.9, "box": [0, 0, 300, 300]} for y in (0.0, -0.5, 0.3)]
     assert engines.choose_references("best", ["a", "b", "c"], faces, {"yaw": -0.4}) == [["b"]]
     assert engines.choose_references("each", ["a", "b", "c"], faces, {"yaw": 0.3}) == [["c"], ["a"], ["b"]]
+
+
+def test_download_too_big_for_the_disk_is_refused(client, monkeypatch):
+    monkeypatch.setattr(app_module, "free_disk", lambda: 10.0)
+    monkeypatch.setattr(catalog, "repo_cached", lambda repo: False)
+    response = submit(client, model="head_qwen_v5")
+    assert response.status_code == 507
+    assert "still has to download about 58 GB" in response.json()["detail"]
+
+
+def test_cached_model_needs_no_download(monkeypatch):
+    monkeypatch.setattr(catalog, "repo_cached", lambda repo: True)
+    assert catalog.BY_ID["edit_flux_9b"].pending_gb() == 0.0
+    monkeypatch.setattr(catalog, "repo_cached", lambda repo: False)
+    assert catalog.BY_ID["edit_flux_9b"].pending_gb() == 52.9
+
+
+def test_edit_takes_one_photo_and_no_sources(client, monkeypatch):
+    monkeypatch.setattr(app_module, "free_disk", lambda: 500.0)
+    monkeypatch.setattr(catalog, "repo_cached", lambda repo: True)
+    monkeypatch.setattr(engines, "analyse", lambda paths, job=None, **_: [{"blocked": False} for _ in paths])
+
+    def edit(job, *_):
+        output = job.dir / "0.png"
+        Image.new("RGB", (40, 40)).save(output)
+        return output
+
+    monkeypatch.setattr(engines, "image_edit", edit)
+    monkeypatch.setattr(engines, "mark", lambda *args: None)
+    params = '{"prompt":"make the sky blue"}'
+    response = client.post("/api/jobs", data={"model": "edit_flux_9b", "consent": "true", "params": params},
+                           files=[("target", ("t", picture(), "image/png"))])
+    assert response.status_code == 200, response.text
+    job = finished(client, response.json()["id"])
+    assert job["status"] == "done" and job["mode"] == "edit"
+    with_source = client.post("/api/jobs", data={"model": "edit_flux_9b", "consent": "true", "params": params},
+                              files=[("target", ("t", picture(), "image/png")), ("sources", ("s", picture(), "image/png"))])
+    assert with_source.status_code == 400

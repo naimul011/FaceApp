@@ -92,6 +92,7 @@ data class SwapModel(
     val speed: String,
     val media: List<String>,
     val installed: Boolean,
+    @SerialName("pending_gb") val pendingGb: Float = 0f,
     @SerialName("max_sources") val maxSources: Int,
     val options: List<Option>,
 )

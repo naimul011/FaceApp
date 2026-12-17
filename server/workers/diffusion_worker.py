@@ -29,6 +29,10 @@ WAN_NEGATIVE = (
     "nudity, explicit sexual content, blurry, low quality, deformed, disfigured, "
     "extra limbs, fused fingers, text, subtitles, watermark"
 )
+EDIT_NEGATIVE = (
+    "nudity, explicit sexual content, blurry, low quality, oversaturated, plastic skin, "
+    "deformed, disfigured, extra fingers, bad anatomy, text, logo, watermark"
+)
 
 
 # ---------------------------------------------------------------- LoRA loading
@@ -113,7 +117,8 @@ def fp32_vae(vae):
 
 
 def load(request, emit):
-    key = (request["base"], request["repo"], request["lora"], request["lora_scale"])
+    key = (request["op"], request["base"], request["repo"],
+           request.get("lora"), request.get("lora_scale"))
     if state["key"] == key:
         return state["pipe"]
     state.update(pipe=None, key=None)
@@ -132,7 +137,8 @@ def load(request, emit):
     vae = Vae.from_pretrained(request["repo"], subfolder="vae", torch_dtype=torch.float32)
     pipe = Pipeline.from_pretrained(request["repo"], vae=vae, torch_dtype=torch.bfloat16)
     pipe.set_progress_bar_config(disable=True)
-    fuse_lora(pipe, request["lora"], request["lora_scale"])
+    if request["op"] == "swap":
+        fuse_lora(pipe, request["lora"], request["lora_scale"])
     if mode == "full_gpu":
         pipe.to("cuda")
     elif mode == "model_cpu":
@@ -228,6 +234,7 @@ def image_to_video(request, emit):
         guidance_scale=5.0,
         generator=torch.Generator(device="cpu").manual_seed(seed),
         callback_on_step_end=on_step,
+        output_type="pil",  # default is numpy arrays, which have no .save()
     )
     output_dir = request["frames_dir"]
     os.makedirs(output_dir, exist_ok=True)
@@ -274,4 +281,38 @@ def swap(request, emit):
     return {"output": request["output"]}
 
 
-serve({"swap": swap, "i2v": image_to_video})
+def edit(request, emit):
+    pipe = load(request, emit)
+    original = Image.open(request["target"]).convert("RGB")
+    target = fit(original, request["megapixels"])
+    steps = int(request["steps"])
+    seed = int(request["seed"]) if request["seed"] else None
+    generator = torch.Generator(device="cpu").manual_seed(seed) if seed is not None else None
+
+    def on_step(_pipe, step, _timestep, kwargs):
+        emit(event="progress", done=step + 1, total=steps)
+        return kwargs
+
+    kwargs = dict(
+        image=target,
+        prompt=request["prompt"],
+        num_inference_steps=steps,
+        generator=generator,
+        callback_on_step_end=on_step,
+        width=target.width,
+        height=target.height,
+    )
+    if request["base"] == "flux":
+        kwargs["guidance_scale"] = request["guidance"]
+    else:
+        kwargs.update(true_cfg_scale=request["guidance"], negative_prompt=EDIT_NEGATIVE)
+
+    emit(event="stage", stage="Editing photo")
+    image = pipe(**kwargs).images[0]
+    if request["keep_source_size"] and image.size != original.size:
+        image = image.resize(original.size, Image.LANCZOS)
+    image.save(request["output"])
+    return {"output": request["output"]}
+
+
+serve({"swap": swap, "i2v": image_to_video, "edit": edit})
